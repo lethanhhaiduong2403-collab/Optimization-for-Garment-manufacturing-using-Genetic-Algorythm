@@ -1,0 +1,500 @@
+import pandas as pd
+import numpy as np
+import random
+import time
+import plotly.graph_objects as go
+
+# ==========================================
+# SUPPORT FUNCTIONS (Crossover, Mutation, Fitness, Selection)
+# ==========================================
+def crossover(Dad, Mom):
+    size = len(Dad)
+    p1, p2 = sorted(random.sample(range(size), 2))
+    child1 = [None] * size
+    child2 = [None] * size
+
+    child1[p1:p2+1] = Dad[p1:p2+1]
+    child2[p1:p2+1] = Mom[p1:p2+1]
+
+    rem1 = [item for item in Mom if item not in child1]
+    rem2 = [item for item in Dad if item not in child2]
+
+    idx1, idx2 = 0, 0
+    for i in range(size):
+        if child1[i] is None:
+            child1[i] = rem1[idx1]
+            idx1 += 1
+        if child2[i] is None:
+            child2[i] = rem2[idx2]
+            idx2 += 1
+
+    return child1, child2, p1, p2
+
+def mutation(child):
+    child_mutated = child.copy()
+    size = len(child)
+    p1, p2 = sorted(random.sample(range(size), 2))
+    child_mutated[p1], child_mutated[p2] = child_mutated[p2], child_mutated[p1]
+    return child_mutated, p1, p2
+
+def calculate_fitness(individual, jobDict):
+    WLateness = 0
+    # List noting the idle time of 11 lines
+    line = [0] * 11
+    # This list stores the last job executed on each respective production line (originally None).
+    line_last_job = [None] * 11
+    for j in individual:
+        # Find the earliest available line.
+        min_line = min(line)
+        min_index = line.index(min_line) # Determined the selected lines
+
+        # Determined the transition time
+        prevCr = line_last_job[min_index]
+        tt = 0
+        if prevCr is not None:
+            if jobDict['fm' + str(prevCr)] != jobDict['fm' + str(j)]:
+                tt = 10752  # length of 1 working days
+            elif jobDict['st' + str(prevCr)] != jobDict['st' + str(j)]:
+                tt = 10752 * 0.2 # 0.2 working days
+            else:
+                tt = 5 # 5 minutes
+
+        # Determined the available lines, inventory ready date
+        C = max(min_line, jobDict['rd' + str(j)] * 10752) # Calculate by minutes (as a length of a working day to be 10752 minutes)
+
+        # Plus processing time & transition time
+        C = C + jobDict['pt' + str(j)] + tt
+
+        # Assign the ready timeline and the last job executed to this line
+        line[min_index] = C
+        line_last_job[min_index] = j
+        # Weighted delay calculation
+        lateness = max(C - jobDict['dd' + str(j)] * 10752, 0) / 10752 # Unit: days
+        WLateness += lateness * jobDict['wei' + str(j)]
+    return WLateness  # return the result of weighted delay
+
+def roulette_wheel_selection(fn_dict):
+    """
+    Select an individual based on Roulette Wheel Selection.    
+    Since the smaller L_max is, the better, we use the inverse: score = 1 / (1 + l_max)    
+    """
+    draft_inv_fitness = {k: 1.0 / (1.0 + v) for k, v in fn_dict.items()} # Key: k, value: 1/(1+v) | k, v iterate through dict fn_dict
+    inv_fitness = sorted(draft_inv_fitness.items(), key=lambda item: item[1]) # Sort the dict by keys k corresponding to ascending values
+    total_fit = sum(val for _, val in inv_fitness) # Calculate total fitness
+
+    current = 0
+    cumulative_probs = []
+    for k, fit in inv_fitness:
+        current += fit / total_fit
+        cumulative_probs.append((k, current))
+
+    # Start spinning the roulette wheel
+    r = random.random() # Generate a random float r in the range [0, 1]
+    for k, cp in cumulative_probs:
+        if r <= cp:
+            return k
+    return cumulative_probs[-1][0] # In case r > cp (due to floating-point rounding error exceeding 1), return the last key k
+
+
+# ==========================================
+# 1. Input Parameters & Initialize Unique Population
+# ==========================================
+r = int(input("Please enter the desired number of generations: "))
+s = int(input("Please enter the desired number of population: "))
+
+
+while True:
+    pc = float(input("Please enter the crossover rate (0 to 1): "))
+    if 0 <= pc <= 1:
+        break
+    else:
+        print("Invalid, please try again!")
+
+while True:
+    pm = float(input("Please enter the mutation rate (0 to 1): "))
+    if 0 <= pm <= 1:
+        break
+    else:
+        print("Invalid, please try again!")
+
+x = input("Enter the total jobs: ") #It's 172 jobs for this project
+
+# Initialize non-duplicate population
+pop = {}
+seen_chromosomes = set()
+total_jobs = int(x)
+
+while len(pop) < s:
+    chrom = [str(num) for num in random.sample(range(1, total_jobs + 1), total_jobs)]
+    chrom_tuple = tuple(chrom)
+
+    if chrom_tuple not in seen_chromosomes:
+        seen_chromosomes.add(chrom_tuple)
+        pop[len(pop) + 1] = chrom
+
+
+# Print initial population results
+for key in pop:
+    print(f"individual {key}: {pop[key]}\n")
+
+
+# ==========================================
+# 2. Input File Path and Select Sheet
+# ==========================================
+file_path = input("Please paste the Final_data.xlsx excel data file path: ").strip(' "')
+file_path = file_path.replace("\\", "/")
+
+excel_file = pd.ExcelFile(file_path)
+sheet_names = excel_file.sheet_names
+
+print("\nList of sheets in the file:")
+for i, sheet in enumerate(sheet_names):
+    print(f"{i} - {sheet}")
+
+while True:
+    try:
+        print("\nPlease select the sheet you want to scan, based on its corresponding number:")
+        chosen_sheet = int(input())
+        print(f"Selected sheet: {sheet_names[chosen_sheet]}")
+
+        print("Please enter your header row - Based on the excel file (e.g., 1 for row 1):")
+        selected_row = int(input())
+
+        df = pd.read_excel(
+            file_path,
+            sheet_name=sheet_names[chosen_sheet],
+            header=selected_row - 1
+        )
+        print("\n--> Read sheet successfully!")
+        break
+    except Exception as e:
+        print(f"Error reading sheet: {e}. Please try again.")
+
+
+# ==========================================
+# 3. Process Job Data & Calculate Initial Fitness
+# ==========================================
+jobDict = {}
+for job, pt, dd, rd, fm, st, clr, wei in zip(df['job'], df['processing_time (minutes)'], df['Due_date'],
+df['Ready_date'], df['category'], df['STYLE'], df['COLOR'], df['Weighted average (percentage)']):
+    if ('pt' + str(job)) not in jobDict:
+        jobDict['pt' + str(job)] = pt
+    else:
+        jobDict['pt' + str(job)] += pt
+    if ('dd' + str(job)) not in jobDict:
+        jobDict['dd' + str(job)] = dd
+    if ('rd' + str(job)) not in jobDict:
+        jobDict['rd' + str(job)] = rd
+    if ('fm' + str(job)) not in jobDict:
+        jobDict['fm' + str(job)] = fm
+    if ('st' + str(job)) not in jobDict:
+        jobDict['st' + str(job)] = st
+    if ('clr' + str(job)) not in jobDict:
+        jobDict['clr' + str(job)] = 1
+        # Count the number of colors in each job to determine transition time
+    else:
+        jobDict['clr' + str(job)] += 1
+        jobDict['pt' + str(job)] += 25
+    if ('wei' + str(job)) not in jobDict:
+        jobDict['wei' + str(job)] = wei
+    else:
+        jobDict['wei' + str(job)] += wei
+
+# Extract the list of unique jobs from jobDict based on keys starting with 'pt'
+job_ids = [k.replace('pt', '') for k in jobDict.keys() if k.startswith('pt')]
+
+for j in job_ids:
+    print(f"--- Job ID: {j} ---")
+    print(f"  Processing Time : {jobDict.get('pt' + j)}")
+    print(f"  Due Date        : {jobDict.get('dd' + j)}")
+    print(f"  Ready Date      : {jobDict.get('rd' + j)}")
+    print(f"  Category        : {jobDict.get('fm' + j)}")
+    print(f"  Style           : {jobDict.get('st' + j)}")
+    print(f"  Color           : {jobDict.get('clr' + j)}")
+    print(f"  Weighted Average: {jobDict.get('wei' + j)}")
+    print("-" * 30)
+
+fn = {}
+for k in pop:
+    fn[k] = calculate_fitness(pop[k], jobDict)
+    print(f"fitness of individual {k}: {fn[k]}")
+# =========== Pause to verify parameters ===========
+while True:
+    print("Please review the Job dictionary and the fitness of each individual")
+    pause = input("Enter 'x' to continue: ")
+    if pause == 'x':
+        break
+
+
+# ==========================================
+# 4. Evolutionary Loop
+# ==========================================
+g = 1
+z = float('inf') # Global best record
+draw_list = []
+
+while g <= r:
+    print(f"\n===== GEN {g} =====")
+
+    # 1. Preserve the top 4 elite individuals (Elitism) from the previous generation
+    sorted_pop_old = sorted(fn.items(), key=lambda item: item[1])
+    top_elites = []
+    for best_id, best_fit in sorted_pop_old[:min(4, len(sorted_pop_old))]:
+        top_elites.append({
+            'chrom': pop[best_id].copy(),
+            'fitness': best_fit
+        })
+
+    # 2. Initialize the new population (new_pop) and insert the 4 elite individuals right at the start
+    new_pop = {}
+    for idx, elite in enumerate(top_elites, start=1):
+        new_pop[idx] = elite['chrom'].copy()
+
+    # 3. Generate (s - 4) offspring individuals through crossover and mutation
+    num_pairs = int((s - 4) / 2)
+    print(f"Starting evolutionary operations for {num_pairs} pairs in Gen {g}...")
+
+    for pair_idx in range(1, num_pairs + 1):
+        # Select Dad and Mom from the old population (pop) using Roulette Wheel Selection
+        dad = roulette_wheel_selection(fn)
+        mom = roulette_wheel_selection(fn)
+        while mom == dad and len(pop) > 1:
+            mom = roulette_wheel_selection(fn)
+
+        # Copy parents for crossover to preserve the old population
+        child1 = pop[dad].copy()
+        child2 = pop[mom].copy()
+
+        # Perform Crossover if a random float in [0, 1] <= pc
+        if random.random() <= pc:
+            child1, child2, _, _ = crossover(child1, child2)
+
+        # Perform Mutation on Child 1 if a random float in [0, 1] <= pm
+        if random.random() <= pm:
+            child1, _, _ = mutation(child1)
+
+        # Perform Mutation on Child 2 if a random float in [0, 1] <= pm
+        if random.random() <= pm:
+            child2, _, _ = mutation(child2)
+
+        # Add the new offspring to new_pop without exceeding population size s
+        next_id = len(new_pop) + 1
+        new_pop[next_id] = child1
+        if len(new_pop) < s:
+            next_id_2 = len(new_pop) + 1
+            new_pop[next_id_2] = child2
+
+    print(f"Completed crossover and mutation operations for Gen {g}.")
+
+    # 4. Update pop to new_pop and recalculate the fitness table (fn) for the new generation
+    pop = new_pop.copy()
+    fn = {}
+    for k in pop:
+        fn[k] = calculate_fitness(pop[k], jobDict)
+
+    # 5. Generation statistics
+    ss = min(fn.values())
+    if ss < z:
+        z = ss
+
+    print(f"the best outcome of Gen {g}: {ss} days - W.Avrg")
+    print(f"the best outcome until Gen {g}: {z} days - W.Avrg")
+    draw_list.append(ss)
+    g += 1
+# ==========================================
+# 5. Print Final Best Result
+# ==========================================
+best_overall_id = min(fn, key=fn.get)
+print(f"\n==========================================")
+print(f"BEST OVERALL RESULT:")
+print(f"Chromosome (Job Order): {pop[best_overall_id]}")
+print(f"Maximum Weighted Lateness: {fn[best_overall_id]} days - W.Avrg")
+print(f"==========================================")
+time.sleep(3)
+# ==========================================
+# 6. Plot Chart
+# ==========================================
+while True:
+    pause = input("Enter 'x' to continue plotting the chart: ")
+    if pause == 'x':
+        break
+
+x_list = list(range(1, len(draw_list) + 1))
+y_list = draw_list
+line_chart = go.Scatter(
+    x=x_list,
+    y=y_list,
+    mode='lines',
+    line=dict(
+        color='#1f77b4',
+        width=1.5
+    ),
+    name='Total Weighted Lateness'
+)
+chart = go.Layout(
+    title=dict(
+        text='Best Fitness Value Across Generations',
+        font=dict(size=18, family='Arial', color='black')
+    ),
+    xaxis=dict(
+        title='Gen',
+        tickangle=45,
+        showgrid=True
+    ),
+    yaxis=dict(
+        title='Total W.Late_ness (days - W.AVRG)',
+        range=[0, 10],
+        showgrid=True
+    ),
+    margin=dict(l=50, r=50, t=80, b=50),
+    hovermode='x unified'
+)
+fig = go.Figure(data=[line_chart], layout=chart)
+fig.show()
+
+# ==========================================
+# ADDITIONAL: Delayed Jobs Statistics & 11-Line Gantt Chart
+# ==========================================
+
+while True:
+    pause = input("Enter 'x' to view the delayed days for each job: ")
+    if pause == 'x':
+        break
+
+import plotly.express as px
+
+# 1. Re-simulate the execution of the best chromosome to get detailed schedules for each line
+best_individual = pop[best_overall_id]
+line_schedule = [] # Store task details running on each line for the Gantt chart
+line_times = [0] * 11
+line_last_job = [None] * 11
+delayed_jobs_info = []
+
+for j in best_individual:
+    min_line = min(line_times)
+    min_index = line_times.index(min_line)
+
+    prevCr = line_last_job[min_index]
+    tt = 0
+    if prevCr is not None:
+        if jobDict['fm' + str(prevCr)] != jobDict['fm' + str(j)]:
+            tt = 10752
+        elif jobDict['st' + str(prevCr)] != jobDict['st' + str(j)]:
+            tt = 10752 * 0.2
+        else:
+            tt = 5
+
+    start_time = max(min_line, jobDict['rd' + str(j)] * 10752)
+    start_time += tt
+    end_time = start_time + jobDict['pt' + str(j)]
+
+    # Update the line's available time
+    line_times[min_index] = end_time
+    line_last_job[min_index] = j
+
+    # Calculate lateness (unit: days)
+    due_date_mins = jobDict['dd' + str(j)] * 10752
+    lateness_days = max((end_time - due_date_mins) / 10752, 0)
+
+    if lateness_days > 0:
+        delayed_jobs_info.append({
+            'Job': j,
+            'Line': f"Line {min_index + 1}",
+            'Lateness_Days': lateness_days,
+            'End_Time_Days': end_time / 10752,
+            'Due_Date_Days': jobDict['dd' + str(j)]
+        })
+
+    # Save schedule data for Gantt chart (convert time to days for readability)
+    line_schedule.append(dict(
+        Job=f"Job {j}",
+        Line=f"Line {min_index + 1}",
+        Start=start_time / 10752,
+        Finish=end_time / 10752,
+        Category=jobDict['fm' + str(j)]
+    ))
+
+# Print summary of delayed jobs in the final output
+print(f"\n==========================================")
+print(f"DELAYED JOBS SUMMARY:")
+if len(delayed_jobs_info) > 0:
+    print(f"Total delayed jobs: {len(delayed_jobs_info)} jobs")
+    for item in delayed_jobs_info:
+        print(f" - Job {item['Job']} (Running on {item['Line']}): Delayed by {item['Lateness_Days']:.2f} days (Completed on day {item['End_Time_Days']:.2f}, Due date: {item['Due_Date_Days']})")
+else:
+    print("Congratulations! No jobs were delayed.")
+print(f"==========================================")
+
+# Plot Gantt chart for the 11 lines using plotly.graph_objects
+
+while True:
+    pause = input("Enter 'x' to view the Gantt chart for each line: ")
+    if pause == 'x':
+        break
+
+import plotly.graph_objects as go
+
+gantt_fig = go.Figure()
+
+# 1. Distinct colors by Category/Family
+color_palette = ['#1f77b4', '#ff7f0e', '#2ca02c', '#d62728', '#9467bd', '#8c564b', '#e377c2', '#7f7f7f', '#bcbd22', '#17becf']
+categories = list(set([item['Category'] for item in line_schedule]))
+cat_color_map = {cat: color_palette[i % len(color_palette)] for i, cat in enumerate(categories)}
+
+# Track categories already added to the legend to avoid duplicate entries
+legend_added = set()
+
+# 2. Add each task (Job) to the chart
+for task in line_schedule:
+    cat = task['Category']
+    # Show each category name in the legend only once to keep it clean
+    show_legend = False
+    if cat not in legend_added:
+        legend_added.add(cat)
+        show_legend = True
+
+    gantt_fig.add_trace(go.Bar(
+        x=[task['Finish'] - task['Start']],  # Duration of the job
+        y=[task['Line']],                    # Line name on the Y-axis
+        base=[task['Start']],                # Start time (day)
+        orientation='h',                     # Horizontal bar (Gantt style)
+        name=str(cat),                       # Group colors by Category in the Legend
+        legendgroup=str(cat),
+        showlegend=show_legend,
+        text=task['Job'],                    # Display Job name directly on the bar
+        textposition='inside',
+        marker=dict(color=cat_color_map.get(cat, '#1f77b4')),
+        hovertemplate=(
+            f"<b>{task['Job']}</b><br>"
+            f"Line: {task['Line']}<br>"
+            f"Category: {cat}<br>"
+            f"Start: Day %{{base:.2f}}<br>"
+            f"End: Day %{{customdata:.2f}}<br>"
+            f"Duration: %{{x:.2f}} days<extra></extra>"
+        ),
+        customdata=[task['Finish']]
+    ))
+
+# 3. Configure Layout for the 11 lines
+gantt_fig.update_layout(
+    title='<b>11-Line Production Schedule Gantt Chart</b>',
+    xaxis_title='<b>Time (Days)</b>',
+    yaxis_title='<b>Production Line</b>',
+    barmode='overlay',  # Use overlay so sequential jobs on the same line do not stack on top of each other
+    # Order Y-axis from Line 1 at the top to Line 11 at the bottom
+    yaxis=dict(
+        categoryorder='array',
+        categoryarray=[f"Line {i}" for i in range(11, 0, -1)], # Reverse order so Line 1 appears at the top
+        showgrid=True
+    ),
+    xaxis=dict(
+        showgrid=True,
+        zeroline=False
+    ),
+    template='plotly_white',
+    hovermode='closest',
+    margin=dict(l=100, r=50, t=80, b=50),
+    height=600  # Ensure sufficient height for all 11 horizontal rows
+)
+
+gantt_fig.show()
