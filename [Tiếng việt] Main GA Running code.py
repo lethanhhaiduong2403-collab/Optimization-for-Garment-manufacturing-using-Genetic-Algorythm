@@ -124,16 +124,13 @@ pop = {}
 seen_chromosomes = set()
 total_jobs = int(x)
 
-while len(pop) < s-1:
+while len(pop) < s:
     chrom = [str(num) for num in random.sample(range(1, total_jobs + 1), total_jobs)]
     chrom_tuple = tuple(chrom)
 
     if chrom_tuple not in seen_chromosomes:
         seen_chromosomes.add(chrom_tuple)
         pop[len(pop) + 1] = chrom
-
-#Gán cá thể cuối cùng trong quần thể bằng kết quả của 1 giải thuật đơn giản Weighted Earliest Due date
-pop[s]= ['8', '11', '3', '2', '7', '1', '6', '10', '5', '4', '9', '19', '21', '18', '25', '26', '22', '13', '17', '15', '24', '16', '20', '12', '23', '14', '28', '29', '31', '32', '33', '30', '27', '38', '34', '40', '35', '39', '37', '50', '36', '45', '47', '46', '49', '43', '42', '41', '44', '48', '54', '51', '53', '52', '56', '55', '59', '57', '61', '63', '58', '62', '60', '64', '65', '69', '68', '66', '71', '70', '67', '72', '73', '74', '87', '76', '80', '83', '75', '86', '81', '79', '84', '77', '85', '82', '78', '88', '89', '90', '98', '100', '94', '99', '95', '96', '97', '101', '91', '93', '92', '102', '103', '104', '111', '112', '109', '110', '108', '105', '107', '106', '115', '116', '113', '114', '117', '118', '124', '130', '172', '123', '131', '126', '120', '119', '128', '125', '127', '121', '122', '129', '133', '134', '132', '135', '142', '143', '138', '136', '140', '144', '146', '137', '141', '139', '145', '147', '148', '151', '157', '154', '150', '155', '149', '153', '156', '152', '158', '160', '159', '162', '161', '164', '165', '166', '168', '167', '163', '169', '171', '170']
 
 # In thử kết quả quần thể ban đầu
 for key in pop:
@@ -143,8 +140,8 @@ for key in pop:
 # ==========================================
 # 2. Nhập đường dẫn file và chọn Sheet
 # ==========================================
-file_path = r"C:\Users\admin\Downloads\data bài toán.xlsx"
-file_path = file_path.replace("\\", "/").strip('"')
+file_path = input("Hãy paste đường dẫn file Final_data.xlsx : ").strip(' "')
+file_path = file_path.replace("\\", "/")
 
 excel_file = pd.ExcelFile(file_path)
 sheet_names = excel_file.sheet_names
@@ -345,7 +342,7 @@ xaxis=dict(
     ),
 yaxis=dict(
         title='Total W.Late_ness (days - W.AVRG)',
-        range=[0, 3],
+        range=[0, 10],
         showgrid=True
     ),
    margin=dict(l=50, r=50, t=80, b=50),
@@ -359,7 +356,7 @@ fig.show()
 # ==========================================
 
 while True:
-    pause =input ("nhập 'x' để xem số ngày trễ mõi Job: ")
+    pause =input ("nhập 'x' để xem số ngày trễ mỗi Job: ")
     if pause == 'x':
         break
 
